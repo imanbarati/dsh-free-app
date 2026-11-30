@@ -384,6 +384,7 @@ class LocalForwardServer(
         when (inputVal) {
             is String -> turns += ChatTurn("user", inputVal)
             is JSONArray -> turns += parseOpenAiMessages(inputVal)
+            else -> Unit
         }
         val result = handler.executeProxiedInference(
             source = "PROXY_RESPONSES",

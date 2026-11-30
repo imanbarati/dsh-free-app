@@ -72,6 +72,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Switch
 import com.example.R
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.DshSettings
@@ -79,6 +85,9 @@ import com.example.data.local.FallbackChainEntity
 import com.example.data.local.ModelEntity
 import com.example.data.local.ModelHealth
 import com.example.data.local.ReasoningEffort
+import com.example.engine.AttemptStatus
+import com.example.engine.ProviderTier
+import com.example.ui.AiRoutingUiState
 import com.example.ui.StreamingDraft
 import com.example.ui.components.HealthStatusBadge
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -89,6 +98,7 @@ import com.example.ui.theme.LocalDshColors
 fun ChatWorkbenchScreen(
     messages: List<ChatMessageEntity>,
     streamingDraft: StreamingDraft,
+    routingState: AiRoutingUiState,
     models: List<ModelEntity>,
     chains: List<FallbackChainEntity>,
     settings: DshSettings,
@@ -100,11 +110,15 @@ fun ChatWorkbenchScreen(
     onSelectTarget: (String) -> Unit,
     onCycleReasoning: (ReasoningEffort) -> Unit,
     onRefreshRoster: () -> Unit,
+    onSetPreferLocalFirst: (Boolean) -> Unit,
+    onToggleTierEnabled: (ProviderTier, Boolean) -> Unit,
+    onMoveTierPriority: (Int, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dshColors = LocalDshColors.current
     var inputText by rememberSaveable { mutableStateOf("") }
     var showTargetSheet by remember { mutableStateOf(false) }
+    var showRoutingPolicySheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val activeTargetLabel = remember(settings.selectedTargetId, models, chains) {
@@ -253,6 +267,13 @@ fun ChatWorkbenchScreen(
                 )
             }
 
+            // Provider Fallback Cascade Strip (Local Server -> LAN -> OpenCode Zen -> Secondary APIs)
+            ProviderFallbackStrip(
+                routingState = routingState,
+                onToggleLocalFirst = { onSetPreferLocalFirst(!routingState.preferLocalServerFirst) },
+                onOpenPolicy = { showRoutingPolicySheet = true }
+            )
+
             // Message Thread or Hero Empty State
             if (messages.isEmpty() && !streamingDraft.isStreaming) {
                 WorkbenchHeroEmptyState(
@@ -385,6 +406,253 @@ fun ChatWorkbenchScreen(
                 onRefreshRoster = onRefreshRoster
             )
         }
+    }
+
+    if (showRoutingPolicySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showRoutingPolicySheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            RoutingPolicySheetContent(
+                routingState = routingState,
+                onToggleTier = onToggleTierEnabled,
+                onMoveTier = onMoveTierPriority
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderFallbackStrip(
+    routingState: AiRoutingUiState,
+    onToggleLocalFirst: () -> Unit,
+    onOpenPolicy: () -> Unit
+) {
+    val dshColors = LocalDshColors.current
+    val activeTiers = routingState.tierOrder.filter { routingState.enabledTiers.contains(it) }
+    val attempts = routingState.lastAttempts
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            color = if (routingState.preferLocalServerFirst) dshColors.healthyContainer else MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(
+                1.dp,
+                if (routingState.preferLocalServerFirst) dshColors.healthy.copy(alpha = 0.45f) else dshColors.borderSubtle
+            ),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleLocalFirst)
+                .testTag("workbench_local_first_chip")
+        ) {
+            Text(
+                text = if (routingState.preferLocalServerFirst) "LOCAL FIRST" else "CLOUD FIRST",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (routingState.preferLocalServerFirst) dshColors.healthy else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+            )
+        }
+
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (attempts.isNotEmpty()) {
+                items(attempts, key = { it.candidateId }) { att ->
+                    val (tint, icon) = when (att.status) {
+                        AttemptStatus.SUCCEEDED -> dshColors.healthy to Icons.Filled.CheckCircle
+                        AttemptStatus.FAILED -> dshColors.withdrawn to Icons.Filled.ErrorOutline
+                        AttemptStatus.ATTEMPTING -> MaterialTheme.colorScheme.primary to Icons.Filled.Bolt
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant to null
+                    }
+                    Surface(
+                        color = tint.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenPolicy)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (icon != null) {
+                                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
+                            }
+                            Text(
+                                text = buildString {
+                                    append(att.tier.shortLabel)
+                                    if (att.latencyMs > 0) append(" ${att.latencyMs}ms")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tint
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(activeTiers, key = { it.name }) { tier ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, dshColors.borderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenPolicy)
+                    ) {
+                        Text(
+                            text = tier.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        IconButton(
+            onClick = onOpenPolicy,
+            modifier = Modifier
+                .size(36.dp)
+                .testTag("workbench_routing_policy_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Tune,
+                contentDescription = "Configure provider fallback order",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoutingPolicySheetContent(
+    routingState: AiRoutingUiState,
+    onToggleTier: (ProviderTier, Boolean) -> Unit,
+    onMoveTier: (Int, Int) -> Unit
+) {
+    val dshColors = LocalDshColors.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "AI Provider Fallback Order",
+            style = MaterialTheme.typography.titleLarge
+        )
+        Text(
+            text = "Requests attempt providers from top to bottom. If an upstream fails before emitting tokens, routing silently falls back to the next enabled tier.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        routingState.tierOrder.forEachIndexed { idx, tier ->
+            val enabled = routingState.enabledTiers.contains(tier)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(
+                    1.dp,
+                    if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else dshColors.borderSubtle
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${idx + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tier.displayName, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = tier.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { onMoveTier(idx, idx - 1) },
+                        enabled = idx > 0,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Filled.ArrowUpward, contentDescription = stringResource(R.string.cd_move_up), modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(
+                        onClick = { onMoveTier(idx, idx + 1) },
+                        enabled = idx < routingState.tierOrder.lastIndex,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Filled.ArrowDownward, contentDescription = stringResource(R.string.cd_move_down), modifier = Modifier.size(16.dp))
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { onToggleTier(tier, it) },
+                        modifier = Modifier.testTag("routing_tier_switch_${tier.name.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        if (routingState.lastAttempts.isNotEmpty()) {
+            Text(
+                text = "LAST ROUTE ATTEMPT TRACE",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            routingState.lastAttempts.forEach { att ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${att.providerName} (${att.modelId})",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${att.status.name} · ${att.latencyMs}ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (att.status) {
+                            AttemptStatus.SUCCEEDED -> dshColors.healthy
+                            AttemptStatus.FAILED -> dshColors.withdrawn
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
     }
 }
 

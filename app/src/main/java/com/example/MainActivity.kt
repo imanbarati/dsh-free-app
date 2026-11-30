@@ -70,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.AiRoutingViewModel
 import com.example.ui.DshViewModel
 import com.example.ui.screens.ChatWorkbenchScreen
 import com.example.ui.screens.DashboardScreen
@@ -97,10 +98,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val viewModel: DshViewModel = viewModel()
+            val routingViewModel: AiRoutingViewModel = viewModel(
+                factory = AiRoutingViewModel.Factory(applicationContext)
+            )
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
             DshFreeTheme(darkTheme = settings.darkTheme) {
-                DshAppShell(viewModel = viewModel)
+                DshAppShell(viewModel = viewModel, routingViewModel = routingViewModel)
             }
         }
     }
@@ -108,7 +112,10 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DshAppShell(viewModel: DshViewModel) {
+fun DshAppShell(
+    viewModel: DshViewModel,
+    routingViewModel: AiRoutingViewModel
+) {
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val models by viewModel.models.collectAsStateWithLifecycle()
     val chains by viewModel.chains.collectAsStateWithLifecycle()
@@ -118,7 +125,7 @@ fun DshAppShell(viewModel: DshViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val gatewayState by viewModel.gatewayState.collectAsStateWithLifecycle()
     val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
-    val streamingDraft by viewModel.streamingDraft.collectAsStateWithLifecycle()
+    val routingState by routingViewModel.uiState.collectAsStateWithLifecycle()
     val isSyncingRoster by viewModel.isSyncingRoster.collectAsStateWithLifecycle()
     val probingIds by viewModel.probingModelIds.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
@@ -281,18 +288,25 @@ fun DshAppShell(viewModel: DshViewModel) {
                     when (currentDestination) {
                         DshDestination.WORKBENCH -> ChatWorkbenchScreen(
                             messages = chatMessages,
-                            streamingDraft = streamingDraft,
+                            streamingDraft = routingState.toStreamingDraft(),
+                            routingState = routingState,
                             models = models,
                             chains = chains,
                             settings = settings,
                             isSyncingRoster = isSyncingRoster,
                             gatewayRunning = gatewayState.isRunning,
-                            onSendPrompt = viewModel::sendPrompt,
-                            onStopStreaming = viewModel::stopStreaming,
-                            onClearChat = viewModel::clearChat,
+                            onSendPrompt = { prompt -> routingViewModel.routePrompt(prompt) },
+                            onStopStreaming = routingViewModel::cancelRouting,
+                            onClearChat = {
+                                routingViewModel.cancelRouting()
+                                viewModel.clearChat()
+                            },
                             onSelectTarget = viewModel::selectTarget,
                             onCycleReasoning = viewModel::updateReasoningEffort,
-                            onRefreshRoster = { viewModel.refreshRoster(silent = false) }
+                            onRefreshRoster = { viewModel.refreshRoster(silent = false) },
+                            onSetPreferLocalFirst = routingViewModel::setPreferLocalServerFirst,
+                            onToggleTierEnabled = routingViewModel::toggleTierEnabled,
+                            onMoveTierPriority = routingViewModel::moveTierPriority
                         )
 
                         DshDestination.ROSTER -> ModelsAndChainsScreen(

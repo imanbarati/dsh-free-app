@@ -261,6 +261,147 @@ class DshRepository(
         return turns
     }
 
+    suspend fun getSettingsOnce(): DshSettings = settingsStore.settingsFlow.first()
+
+    suspend fun getEnabledChannelsOnce(): List<ChannelEntity> =
+        dao.getChannelsOnce().filter { it.enabled }
+
+    suspend fun getActiveModelsOnce(): List<ModelEntity> =
+        dao.getModelsOnce().filter { it.resolvedHealth() != ModelHealth.WITHDRAWN }
+
+    suspend fun getFallbackChainsOnce(): List<FallbackChainEntity> =
+        dao.getFallbackChainsOnce()
+
+    suspend fun recordUserPromptAndBuildTurns(prompt: String): List<ChatTurn> {
+        val currentSettings = settingsStore.settingsFlow.first()
+        dao.insertChatMessage(
+            ChatMessageEntity(
+                role = "user",
+                content = prompt,
+                timestampMs = System.currentTimeMillis()
+            )
+        )
+        if (dao.getModelsOnce().isEmpty()) {
+            syncEnabledChannels()
+        }
+        return getChatHistoryTurns(currentSettings.systemPrompt)
+    }
+
+    suspend fun executeSingleHop(
+        hop: RouteHop,
+        turns: List<ChatTurn>,
+        settings: DshSettings,
+        persistHealth: Boolean,
+        onDelta: (contentDelta: String, reasoningDelta: String) -> Unit
+    ): ExecutionResult {
+        return client.executeWithFailover(
+            hops = listOf(hop),
+            turns = turns,
+            settings = settings,
+            onHealthObserved = { compId, health, latency, httpStatus, refusal ->
+                if (persistHealth) {
+                    dao.updateModelHealth(compId, health.name, System.currentTimeMillis(), latency, httpStatus, refusal)
+                }
+            },
+            onDelta = { c, r, _, _ -> onDelta(c, r) }
+        )
+    }
+
+    fun resolveRouteHopsForTarget(
+        targetId: String,
+        channelsById: Map<String, ChannelEntity>,
+        models: List<ModelEntity>,
+        chains: List<FallbackChainEntity>
+    ): List<RouteHop> {
+        val modelsByComposite = models.associateBy { it.compositeId }
+        val collected = mutableListOf<RouteHop>()
+
+        if (targetId.startsWith("chain:")) {
+            val key = targetId.removePrefix("chain:")
+            val chain = chains.firstOrNull { it.id == key || it.name.equals(key, ignoreCase = true) }
+            chain?.hopIds().orEmpty().forEach { compId ->
+                val m = modelsByComposite[compId] ?: return@forEach
+                channelsById[m.channelId]?.let { collected += RouteHop(it, m) }
+            }
+        } else {
+            val primary = modelsByComposite[targetId]
+                ?: models.firstOrNull { it.modelId.equals(targetId, ignoreCase = true) }
+            if (primary != null) {
+                channelsById[primary.channelId]?.let { collected += RouteHop(it, primary) }
+            }
+        }
+
+        // Append remaining enabled non-withdrawn models from other channels as secondary fallbacks
+        val seen = collected.map { it.model.compositeId }.toMutableSet()
+        models
+            .sortedWith(
+                compareBy<ModelEntity> {
+                    when (it.resolvedHealth()) {
+                        ModelHealth.AVAILABLE -> 0
+                        ModelHealth.UNKNOWN -> 1
+                        ModelHealth.DEGRADED -> 2
+                        ModelHealth.WITHDRAWN -> 3
+                    }
+                }.thenByDescending { it.isFree }
+            )
+            .forEach { m ->
+                if (seen.add(m.compositeId)) {
+                    channelsById[m.channelId]?.let { collected += RouteHop(it, m) }
+                }
+            }
+
+        return collected
+    }
+
+    suspend fun persistRoutedAssistantTurnAndLog(
+        targetId: String,
+        outcome: com.example.engine.ProviderCallOutcome,
+        failoverCount: Int,
+        failoverTrace: String,
+        reasoningTier: String
+    ) {
+        val now = System.currentTimeMillis()
+        dao.insertChatMessage(
+            ChatMessageEntity(
+                role = "assistant",
+                content = outcome.content.ifBlank { if (outcome.success) "(Empty response)" else "" },
+                reasoningContent = outcome.reasoningContent,
+                modelUsed = outcome.resolvedModelId,
+                channelUsed = outcome.resolvedProviderName,
+                ttftMs = outcome.ttftMs,
+                tokensPerSec = outcome.tokensPerSec,
+                promptTokens = outcome.promptTokens,
+                completionTokens = outcome.completionTokens,
+                savedTokens = outcome.savedTokens,
+                failoverTrace = failoverTrace,
+                errorMessage = if (outcome.success) "" else outcome.errorMessage,
+                timestampMs = now
+            )
+        )
+        dao.insertRequestLog(
+            RequestLogEntity(
+                timestampMs = now,
+                dayKey = formatDayKey(now),
+                source = "AI_ROUTER",
+                requestedModel = targetId,
+                resolvedModel = outcome.resolvedModelId.ifBlank { targetId },
+                channelName = outcome.resolvedProviderName.ifBlank { "none" },
+                httpStatus = outcome.httpStatus,
+                success = outcome.success,
+                ttftMs = outcome.ttftMs,
+                totalDurationMs = outcome.durationMs,
+                promptTokens = outcome.promptTokens,
+                completionTokens = outcome.completionTokens,
+                savedTokens = outcome.savedTokens,
+                tokensPerSec = outcome.tokensPerSec,
+                reasoningTier = reasoningTier,
+                failoverCount = failoverCount,
+                failoverTrace = failoverTrace,
+                errorMessage = outcome.errorMessage
+            )
+        )
+    }
+
     suspend fun runWorkbenchInference(
         targetId: String,
         turns: List<ChatTurn>,

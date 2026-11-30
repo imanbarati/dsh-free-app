@@ -51,14 +51,7 @@ data class DashboardMetrics(
 )
 
 class DshViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository: DshRepository
-
-    init {
-        val db = DshDatabase.getInstance(application)
-        val settings = SettingsDataStore(application)
-        val client = UpstreamGatewayClient()
-        repository = DshRepository(db.dshDao(), settings, client)
-    }
+    private val repository: DshRepository = com.example.data.DshContainer.getRepository(application)
 
     val channels: StateFlow<List<ChannelEntity>> = repository.channelsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

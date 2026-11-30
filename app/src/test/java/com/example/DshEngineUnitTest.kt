@@ -141,9 +141,11 @@ class DshEngineUnitTest {
             client.newCall(Request.Builder().url("http://127.0.0.1:$port/v1/models").get().build()).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 assertEquals(200, resp.code)
-                assertTrue(body.contains("deepseek-free"))
-                assertTrue(body.contains("chain/free-auto"))
-                assertTrue(!body.contains("refused-model"))
+                val dataArr = org.json.JSONObject(body).getJSONArray("data")
+                val ids = (0 until dataArr.length()).map { dataArr.getJSONObject(it).getString("id") }
+                assertTrue(ids.contains("deepseek-free"))
+                assertTrue(ids.contains("chain/free-auto"))
+                assertTrue(!ids.contains("refused-model"))
             }
 
             // 2. /v1/chat/completions

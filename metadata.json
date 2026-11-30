@@ -1,0 +1,6 @@
+{
+  "name": "DSH Free",
+  "description": "Android port of Ebony-Vinyl/dsh-our-free-model — zero-config free AI model router, local OpenAI & Anthropic gateway, fallback chains, reasoning budget enforcer, token compaction, and local usage analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

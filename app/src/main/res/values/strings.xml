@@ -1,0 +1,35 @@
+<resources>
+    <string name="app_name">DSH Free</string>
+    <string name="nav_workbench">Workbench</string>
+    <string name="nav_roster">Roster</string>
+    <string name="nav_gateway">Gateway</string>
+    <string name="nav_metrics">Metrics</string>
+    <string name="subtitle_harness">Our Free Model · Zero-Config Gateway</string>
+    <string name="action_refresh_roster">Refresh Roster</string>
+    <string name="action_probe_model">Probe</string>
+    <string name="action_send">Send</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_add_channel">Add Channel</string>
+    <string name="action_add_chain">New Chain</string>
+    <string name="action_test_loopback">Test Loopback</string>
+    <string name="action_clear_chat">Clear chat</string>
+    <string name="action_clear_logs">Clear logs</string>
+    <string name="hint_chat_input">Message model or fallback chain…</string>
+    <string name="empty_chat_title">Zero-Config Free Model Harness</string>
+    <string name="empty_chat_subtitle">Live OpenCode Zen free lane, multi-hop failover chains, enforced reasoning budgets, and local OpenAI/Anthropic forwarding.</string>
+    <string name="empty_logs_title">No requests recorded yet</string>
+    <string name="empty_logs_subtitle">Send a prompt in Workbench, probe a model, or hit the local forward gateway to populate local-only telemetry.</string>
+    <string name="cd_app_logo">DSH Free logo</string>
+    <string name="cd_hero_banner">DSH Free obsidian vinyl signal banner</string>
+    <string name="cd_toggle_theme">Toggle dark or light theme</string>
+    <string name="cd_select_model">Select model or fallback chain</string>
+    <string name="cd_send_message">Send prompt</string>
+    <string name="cd_stop_generation">Stop streaming response</string>
+    <string name="cd_copy_snippet">Copy to clipboard</string>
+    <string name="cd_move_up">Move hop up</string>
+    <string name="cd_move_down">Move hop down</string>
+    <string name="cd_remove_hop">Remove hop</string>
+    <string name="cd_delete_item">Delete item</string>
+    <string name="cd_edit_channel">Edit channel</string>
+</resources>
